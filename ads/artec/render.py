@@ -5,18 +5,18 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H, FPS = 1080, 1920, 30
-DUR = 22.0
+DUR = 27.0
 N = int(DUR * FPS)
 FONT = "/usr/share/fonts/opentype/inter/InterDisplay-Black.otf"
 FONT_B = "/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf"
 random.seed(7)
 
 # Scene boundaries (seconds), from the voiceover word timings
-S_CLEAN = 9.75   # sweep finishes -> clean brand world
-SWEEP = (9.55, 10.25)
+SWEEP = (11.25, 11.95)
 
-GREEN = (22, 163, 74)
-GREEN_D = (6, 58, 34)
+GREEN = (30, 147, 59)      # #1e933b, from artecpestcontrol.com
+GREEN_D = (8, 52, 22)
+BLUE = (32, 77, 160)       # #204da0, from artecpestcontrol.com
 YELLOW = (250, 204, 21)
 RED = (239, 68, 68)
 WHITE = (255, 255, 255)
@@ -122,7 +122,8 @@ class Bug:
 def bug_count(t):
     if t < 0.9: return 0
     if t < 3.8: return int(2 + (t - 0.9) / 2.9 * 8)       # a few
-    if t < 7.2: return int(10 + (t - 3.8) / 3.4 * 70)     # dozens
+    if t < 6.9: return int(10 + (t - 3.8) / 3.1 * 70)     # dozens
+    if t < 9.55: return 14                                 # let the photos read
     return 80
 
 bugs = []
@@ -140,11 +141,11 @@ def dark_bg(t, red=0.0):
 
 GRAD = np.zeros((H, W, 3), np.uint8)
 for c in range(3):
-    GRAD[..., c] = np.linspace(GREEN_D[c] + 10, GREEN_D[c] * 0.4, H)[:, None]
+    GRAD[..., c] = np.linspace(GREEN[c] * 0.85, GREEN_D[c] * 0.55, H)[:, None]
 CLEAN = Image.fromarray(GRAD, "RGB").convert("RGBA")
 # soft light blob
 glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-ImageDraw.Draw(glow).ellipse([-200, 200, W + 200, 1300], fill=(34, 197, 94, 60))
+ImageDraw.Draw(glow).ellipse([-200, 100, W + 200, 1200], fill=(60, 200, 100, 70))
 CLEAN.alpha_composite(glow.filter(ImageFilter.GaussianBlur(160)))
 
 def draw_house(frame, cx, cy, s, t, t0):
@@ -208,6 +209,65 @@ def draw_caption(frame, t, y):
         d.text((x, y), tok, font=f, fill=col, stroke_width=4, stroke_fill=(0, 0, 0))
         x += wd + space
 
+# ---------------- website images ----------------
+IMG = "site_img/"
+def cover(path, w, h):
+    im = Image.open(path).convert("RGB")
+    s = max(w / im.width, h / im.height)
+    im = im.resize((int(im.width * s) + 1, int(im.height * s) + 1), Image.LANCZOS)
+    l = (im.width - w) // 2; tp = (im.height - h) // 2
+    return im.crop((l, tp, l + w, tp + h))
+
+# (start, file, label, focal x 0..1)
+PESTS = [(6.9, "hero-carousel_1.jpg", "ROACHES", 0.4), (7.5, "hero-carousel_2.jpg", "RATS", 0.75),
+         (7.95, "hero-carousel_3.jpg", "ANTS", 0.5), (8.45, "hero-carousel_5.jpg", "EVEN SKUNKS", 0.55)]
+_pest_cache = {}
+def _pest_src(f, fx):
+    if f not in _pest_cache:
+        im = Image.open(IMG + f).convert("RGB")       # 1920x900 -> scale to height 2112 (zoom room)
+        s = 2112 / im.height
+        im = im.resize((int(im.width * s), 2112), Image.LANCZOS)
+        cx = int(im.width * fx); l = max(0, min(im.width - 1188, cx - 594))
+        _pest_cache[f] = im.crop((l, 0, l + 1188, 2112))
+    return _pest_cache[f]
+
+def pest_photo(t):
+    if not (PESTS[0][0] <= t < 9.55): return None
+    cur = [p for p in PESTS if p[0] <= t][-1]
+    t0, f, label, fx = cur
+    src = _pest_src(f, fx)
+    z = 1.1 - 0.1 * min(1, (t - t0) / 1.2)            # punch-in zoom
+    w, h = int(W * z), int(H * z)
+    im = src.resize((w, h), Image.BILINEAR).crop(((w - W) // 2, (h - H) // 2, (w - W) // 2 + W, (h - H) // 2 + H))
+    arr = np.asarray(im).astype(float) * (VIG * 0.9 + 0.1)
+    arr[..., 0] = np.minimum(255, arr[..., 0] * 1.12)  # slight red, uneasy grade
+    frame = Image.fromarray(arr.astype(np.uint8)).convert("RGBA")
+    if t - t0 < 0.06:                                  # flash on each cut
+        frame = Image.blend(frame, Image.new("RGBA", frame.size, (255, 255, 255, 255)), 0.5)
+    paste_pop(frame, text_img(label, 170, WHITE, stroke=9, stroke_fill=(150, 0, 0)), W / 2, 560, t, t0, 0.22)
+    return frame
+
+TRUCK = cover(IMG + "about-img.jpg", 940, 597).convert("RGBA")
+_m = Image.new("L", TRUCK.size, 0); ImageDraw.Draw(_m).rounded_rectangle([0, 0, *TRUCK.size], radius=40, fill=255)
+TRUCK.putalpha(_m)
+BADGES = [Image.open(IMG + f).convert("RGBA").resize((200, 150), Image.LANCZOS) for f in ("google-5-star-review.jpg", "yelp-5-star-review.jpg")]
+for bimg in BADGES:
+    m = Image.new("L", bimg.size, 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, *bimg.size], radius=18, fill=255); bimg.putalpha(m)
+ICONS = [Image.open(IMG + f"icons_{n}-control.png").convert("RGBA") for n in ("cockroach", "rodent", "ant", "spider", "bed-bug", "fly")]
+
+def paste_card(frame, im, cx, cy, t, t0, dur=0.45, slide=0):
+    if t < t0: return
+    p = ease_out((t - t0) / dur)
+    s = 0.85 + 0.15 * ease_out_back((t - t0) / dur)
+    w, h = int(im.width * s), int(im.height * s)
+    im2 = im.resize((w, h), Image.LANCZOS)
+    if p < 1:
+        im2.putalpha(im2.getchannel("A").point(lambda v: int(v * p)))
+    sh = Image.new("RGBA", (w + 60, h + 60), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).rounded_rectangle([30, 40, w + 30, h + 40], radius=40, fill=(0, 0, 0, int(110 * p)))
+    frame.alpha_composite(sh.filter(ImageFilter.GaussianBlur(18)), (int(cx - w / 2 - 30), int(cy - h / 2 - 30 + slide * (1 - p))))
+    frame.alpha_composite(im2, (int(cx - w / 2), int(cy - h / 2 + slide * (1 - p))))
+
 # ---------------- frame ----------------
 def render(i):
     t = i / FPS
@@ -216,17 +276,21 @@ def render(i):
 
     if t < SWEEP[1]:
         red = 0.0
-        if 7.25 <= t < 9.6:
-            red = 0.35 + 0.35 * max(0, math.sin((t - 7.25) * 7))
+        if 9.55 <= t < SWEEP[0]:
+            red = 0.35 + 0.35 * max(0, math.sin((t - 9.55) * 7))
         frame = dark_bg(t, red)
+        photo = pest_photo(t)
+        if photo is not None:
+            frame = photo
         while len(bugs) < bug_count(t):
             bugs.append(Bug(t))
+        del bugs[bug_count(t):]
         for b in bugs:
             b.step(dt)
             spr = bug_sprite(math.degrees(b.ang) + 90, b.scale)
             frame.alpha_composite(spr, (int(b.x - spr.width / 2), int(b.y - spr.height / 2)))
-        if 7.25 <= t < 7.7:
-            k = (7.7 - t) * 40; shake = (random.uniform(-k, k), random.uniform(-k, k))
+        if 9.58 <= t < 10.0:
+            k = (10.0 - t) * 40; shake = (random.uniform(-k, k), random.uniform(-k, k))
     else:
         frame = CLEAN.copy()
 
@@ -243,44 +307,52 @@ def render(i):
     # ----- scene text -----
     if t < 3.85:
         paste_pop(frame, text_img("HEAR THAT?", 150, WHITE, stroke=6), W / 2, 560, t, 0.0)
-        if t >= 2.7:
+        if t >= 2.95:
             blink = 1.0 if int(t * 4) % 2 == 0 else 0.55
-            paste_pop(frame, text_img("2:00 AM", 190, RED, stroke=6), W / 2, 820, t, 2.7, alpha=blink)
-    elif t < 7.25:
-        paste_pop(frame, text_img("FOR EVERY 1 YOU SEE...", 92, WHITE, stroke=6), W / 2, 520, t, 3.9)
-        paste_pop(frame, text_img("DOZENS", 230, YELLOW, stroke=8), W / 2, 760, t, 5.15)
-        paste_pop(frame, text_img("ARE HIDING", 120, WHITE, stroke=6), W / 2, 960, t, 5.95)
-    elif t < SWEEP[0]:
-        paste_pop(frame, text_img("DON'T WAIT", 200, WHITE, stroke=10, stroke_fill=(120, 0, 0)), W / 2, 640, t, 7.28, 0.25)
-        paste_pop(frame, text_img("FOR A FULL-BLOWN", 80, WHITE, stroke=5), W / 2, 850, t, 7.8)
-        paste_pop(frame, text_img("INFESTATION", 150, RED, stroke=7), W / 2, 990, t, 8.1)
-    elif t >= SWEEP[0] and t < 14.3:
-        paste_pop(frame, text_img("ARTEC", 240, WHITE), W / 2, 480, t, 9.8)
-        paste_pop(frame, text_img("PEST CONTROL", 110, YELLOW), W / 2, 660, t, 10.35)
-        draw_check_line(frame, "Finds it at the source", 900, t, 11.0)
-        draw_check_line(frame, "Helps keep pests out", 1050, t, 12.6)
-    elif 14.3 <= t < 16.6:
-        draw_house(frame, W / 2, 640, 1.4, t, 14.35)
-        paste_pop(frame, text_img("YOUR HOME.", 140, WHITE), W / 2, 1020, t, 14.7)
-        paste_pop(frame, text_img("YOURS AGAIN.", 140, YELLOW), W / 2, 1180, t, 15.4)
-    elif t >= 16.6:
-        paste_pop(frame, text_img("ARTEC PEST CONTROL", 92, WHITE), W / 2, 380, t, 16.6)
-        paste_pop(frame, text_img("BOOK YOUR", 120, WHITE), W / 2, 600, t, 16.7)
-        paste_pop(frame, text_img("INSPECTION", 150, YELLOW), W / 2, 760, t, 17.05)
-        paste_pop(frame, text_img("TODAY", 150, WHITE), W / 2, 920, t, 17.55)
-        if t >= 17.9:
-            p = ease_out_back((t - 17.9) / 0.4)
-            pulse = 1 + 0.04 * math.sin((t - 17.9) * 6) if t > 18.4 else 1
-            bw, bh = 900 * p * pulse, 150 * p * pulse
-            d = ImageDraw.Draw(frame)
-            cy = 1150
-            d.rounded_rectangle([W / 2 - bw / 2, cy - bh / 2 + 10, W / 2 + bw / 2, cy + bh / 2 + 10], radius=int(75 * p), fill=(0, 0, 0, 90))
-            d.rounded_rectangle([W / 2 - bw / 2, cy - bh / 2, W / 2 + bw / 2, cy + bh / 2], radius=int(75 * p), fill=YELLOW)
+            paste_pop(frame, text_img("2:00 AM", 190, RED, stroke=6), W / 2, 820, t, 2.95, alpha=blink)
+    elif t < 6.9:
+        paste_pop(frame, text_img("FOR EVERY 1 YOU SEE...", 92, WHITE, stroke=6), W / 2, 520, t, 3.88)
+        paste_pop(frame, text_img("DOZENS", 230, YELLOW, stroke=8), W / 2, 760, t, 4.98)
+        paste_pop(frame, text_img("ARE HIDING", 120, WHITE, stroke=6), W / 2, 960, t, 5.8)
+    elif 9.55 <= t < SWEEP[0]:
+        paste_pop(frame, text_img("DON'T WAIT", 200, WHITE, stroke=10, stroke_fill=(120, 0, 0)), W / 2, 640, t, 9.58, 0.25)
+        paste_pop(frame, text_img("FOR A FULL-BLOWN", 80, WHITE, stroke=5), W / 2, 850, t, 10.1)
+        paste_pop(frame, text_img("INFESTATION", 150, RED, stroke=7), W / 2, 990, t, 10.8)
+    elif SWEEP[0] <= t < 17.8:
+        paste_card(frame, TRUCK, W / 2, 450, t, 11.55, slide=80)
+        paste_pop(frame, text_img("ARTEC PEST CONTROL", 96, WHITE), W / 2, 850, t, 11.6)
+        draw_check_line(frame, "Licensed & insured", 1010, t, 12.7)
+        draw_check_line(frame, "5-star rated", 1140, t, 13.7)
+        if t >= 14.0:
+            for k, bimg in enumerate(BADGES):
+                paste_card(frame, bimg, 735 + k * 215, 1140, t, 14.0 + k * 0.15, 0.3)
+        draw_check_line(frame, "24/7 across the Bay Area", 1270, t, 15.3)
+    elif 17.8 <= t < 20.5:
+        paste_pop(frame, text_img("PROTECTION FROM", 84, WHITE), W / 2, 330, t, 17.8)
+        for k, ic in enumerate(ICONS):
+            cx = W / 2 + (k % 3 - 1) * 300; cy = 620 + (k // 3) * 330
+            disc = Image.new("RGBA", (260, 260), (0, 0, 0, 0))
+            ImageDraw.Draw(disc).ellipse([0, 0, 259, 259], fill=WHITE)
+            disc.alpha_composite(ic.resize((185, 210), Image.LANCZOS), (37, 25))
+            paste_pop(frame, disc, cx, cy, t, 17.85 + k * 0.1, 0.35)
+        paste_pop(frame, text_img("SAFE, ECO-FRIENDLY", 96, YELLOW), W / 2, 1200, t, 18.3)
+        paste_pop(frame, text_img("OPTIONS FOR YOUR HOME", 72, WHITE), W / 2, 1320, t, 19.4)
+    elif t >= 20.5:
+        paste_pop(frame, text_img("ARTEC PEST CONTROL", 84, WHITE), W / 2, 330, t, 20.5)
+        paste_pop(frame, text_img("CALL NOW", 190, WHITE), W / 2, 540, t, 20.6)
+        if t >= 20.9:
+            p = ease_out_back((t - 20.9) / 0.4)
+            pulse = 1 + 0.04 * math.sin((t - 21.3) * 6) if t > 21.3 else 1
+            bw, bh = 960 * p * pulse, 190 * p * pulse
+            d = ImageDraw.Draw(frame); cy = 790
+            d.rounded_rectangle([W / 2 - bw / 2, cy - bh / 2 + 12, W / 2 + bw / 2, cy + bh / 2 + 12], radius=int(95 * p), fill=(0, 0, 0, 90))
+            d.rounded_rectangle([W / 2 - bw / 2, cy - bh / 2, W / 2 + bw / 2, cy + bh / 2], radius=int(95 * p), fill=YELLOW)
             if p > 0.6:
-                im = text_img("artecpestcontrol.com", 68, GREEN_D, FONT_B, maxw=820)
+                im = text_img("(408) 498-PEST", 112, GREEN_D, maxw=900)
                 frame.alpha_composite(im, (int(W / 2 - im.width / 2), int(cy - im.height / 2)))
-        if t >= 19.0:
-            paste_pop(frame, text_img("Tap to book now  >", 56, WHITE, FONT_B), W / 2, 1300, t, 19.0)
+        paste_pop(frame, text_img("24/7 LIVE SUPPORT", 74, YELLOW), W / 2, 1000, t, 21.6)
+        paste_pop(frame, text_img("Santa Clara  ·  San Mateo  ·  Alameda", 50, WHITE, FONT_B), W / 2, 1095, t, 22.2)
+        paste_pop(frame, text_img("artecpestcontrol.com", 58, WHITE, FONT_B), W / 2, 1220, t, 23.0)
 
     draw_caption(frame, t, 1560)
 
@@ -309,14 +381,18 @@ def sound_bed(path):
     env = ((np.sin(2 * np.pi * 7 * t) > 0.3) & (t > 0.8) & (t < 3.8)).astype(float)
     out += scratch * env
     # heartbeat that speeds up
-    for bt in np.concatenate([np.arange(3.8, 7.2, 0.62), np.arange(7.2, 9.5, 0.42)]):
+    for bt in np.concatenate([np.arange(3.8, 6.9, 0.62), np.arange(9.55, 11.2, 0.42)]):
         for off, amp in ((0, 0.5), (0.16, 0.3)):
             s = int((bt + off) * sr); n = int(0.18 * sr)
             if s + n < len(out):
                 tt = np.arange(n) / sr
                 out[s:s + n] += amp * np.sin(2 * np.pi * 50 * tt) * np.exp(-tt * 28)
+    # hits on each pest photo cut
+    for ct in (6.9, 7.5, 7.95, 8.45):
+        s = int(ct * sr); n = int(0.35 * sr); tt = np.arange(n) / sr
+        out[s:s + n] += 0.45 * np.sin(2 * np.pi * (90 - 50 * tt) * tt) * np.exp(-tt * 12) + 0.08 * noise[s:s + n] * np.exp(-tt * 30)
     # impact on DON'T WAIT
-    s = int(7.27 * sr); n = int(0.8 * sr); tt = np.arange(n) / sr
+    s = int(9.6 * sr); n = int(0.8 * sr); tt = np.arange(n) / sr
     out[s:s + n] += 0.7 * np.sin(2 * np.pi * (70 - 30 * tt) * tt) * np.exp(-tt * 6)
     # whoosh for the sweep
     s = int((SWEEP[0] - 0.35) * sr); n = int(1.0 * sr); tt = np.arange(n) / sr
@@ -329,7 +405,7 @@ def sound_bed(path):
     bass = 0.5 * np.sin(2 * np.pi * 130.81 * t) * (0.5 + 0.5 * (np.sin(2 * np.pi * 2 * t) > 0))
     out += bright * 0.07 * (pad * pulse + bass * 0.5)
     # sparkle on CTA
-    for st in (9.85, 17.9):
+    for st in (11.6, 20.9):
         s = int(st * sr); n = int(0.6 * sr); tt = np.arange(n) / sr
         out[s:s + n] += 0.12 * (np.sin(2 * np.pi * 1568 * tt) + np.sin(2 * np.pi * 2093 * tt)) * np.exp(-tt * 7)
     fade = np.clip((DUR - t) / 0.6, 0, 1)
